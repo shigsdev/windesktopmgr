@@ -1,6 +1,11 @@
 """
 test_bsod_parsing.py
 Tests for BSOD event parsing, health-report parsing, and recommendation building.
+
+Reviewed 2026-11-28 (weekly tech-debt audit, stale-tests): bsod.py's only change
+since these tests (1ce7d33, stop-code lookups moved onto the AI engine) is
+covered by test_identify_integration.py; parse_event, parse_report_crashes and
+build_recommendations are unchanged, so these tests still match the module.
 """
 
 import bsod

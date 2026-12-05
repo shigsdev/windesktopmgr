@@ -25,9 +25,10 @@ Scanners (each returns ``{ok, level, count, summary, details, ...}``):
                 tracked-+-untracked surface is the on-demand "re-sweep
                 everything" button.
 
-  tech_debt  -- pure file-walk: counts TODO/FIXME/XXX/HACK markers in
-                ``*.py``, ``*.html``, ``*.js`` and ``*.css`` (not minified
-                bundles), flags files over ``LARGE_FILE_LINE_THRESHOLD`` lines
+  tech_debt  -- pure file-walk: counts TODO/FIXME/XXX/HACK comment markers
+                in ``*.py``, ``*.html``, ``*.js`` and ``*.css`` (not minified
+                bundles, not tests/ -- the weekly audit's rules), flags files
+                over ``LARGE_FILE_LINE_THRESHOLD`` lines
                 (5000); a flagged file is re-filed each time it crosses
                 another ``LARGE_FILE_BAND`` (1,000 lines).
 
@@ -134,7 +135,17 @@ _SKIPPED_SUFFIXES = (".min.js", ".min.css")
 # 1,000-line band, so a file that was split and then grew back is caught
 # again (windesktopmgr.py: 4,995 after #54, 5,471 four months later).
 LARGE_FILE_BAND = 1000
-_TODO_PATTERN = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b")
+# Same rules as the weekly audit (scripts/check_tech_debt.py; a test pins
+# them equal), so the card and the Saturday email agree. Before 2026-11-28
+# the card matched the bare word anywhere and counted 58 markers when the
+# audit found 0: the scanners' own docs, test fixtures, a variable named
+# TODO in sop_report.py and the generated backlog.html.
+#  - A marker counts only inside a comment (#, //, /*, <!--, or a " * " line).
+#  - tests/ is not app source: no markers, no large-file findings.
+#  - Files that talk ABOUT the markers are not debt.
+_TODO_PATTERN = re.compile(r"(?:#|//|/\*|<!--|^[ \t]*\*)[^\n]*?\b(TODO|FIXME|XXX|HACK)\b")
+_TODO_SKIP = frozenset({"codehealth.py", "scripts/check_tech_debt.py", "architecture.html", "backlog.html"})
+_TESTS_DIR = "tests"
 
 # Severity ladder used by the UI cards to pick a colour.
 _LEVEL_ORDER = ["ok", "info", "warning", "critical"]
@@ -610,12 +621,15 @@ def scan_tech_debt() -> dict:
             d
             for d in dirs
             if d not in {".git", ".pytest_cache", ".ruff_cache", "__pycache__", "node_modules", "Logs", ".claude"}
+            # os.walk yields _REPO_ROOT itself first, so this skips only top-level tests/.
+            and not (d == _TESTS_DIR and root == _REPO_ROOT)
         ]
         for name in files:
             if not name.endswith(_SCANNED_SUFFIXES) or name.endswith(_SKIPPED_SUFFIXES):
                 continue
             full = os.path.join(root, name)
             rel = os.path.relpath(full, _REPO_ROOT)
+            count_markers = rel.replace(os.sep, "/") not in _TODO_SKIP
             try:
                 with open(full, encoding="utf-8", errors="ignore") as fh:
                     lines = fh.readlines()
@@ -626,7 +640,7 @@ def scan_tech_debt() -> dict:
             line_count = len(lines)
             if line_count >= LARGE_FILE_LINE_THRESHOLD:
                 large_files.append({"file": rel, "lines": line_count})
-            for i, line in enumerate(lines, start=1):
+            for i, line in enumerate(lines if count_markers else (), start=1):
                 if _TODO_PATTERN.search(line):
                     todo_count += 1
                     if len(todo_samples) < 5:

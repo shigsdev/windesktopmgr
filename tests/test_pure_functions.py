@@ -1,6 +1,11 @@
 """
 test_pure_functions.py
 Tests for pure Python helper functions that require no Windows/subprocess calls.
+
+Reviewed 2026-11-28 (weekly tech-debt audit, stale-tests): categorize,
+find_wu_match, _parse_ts, _insight, _wmi_date_to_str (windesktopmgr),
+_normalise_stop_code (bsod) and _compute_cpu_pct (processes) have not changed
+since these tests were written, so they still test what the code does today.
 """
 
 from datetime import datetime, timezone

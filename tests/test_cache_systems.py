@@ -8,12 +8,19 @@ Each system follows the same pattern:
   - lookup via web (urllib)
   - background worker (queue processing)
   - get_*_info (main entry point: static KB → cache → queue)
+
+Reviewed 2026-12-05 (weekly tech-debt audit, stale-tests): TestEventLookupWorker
+was testing an inline copy of the pre-June worker loop and now drives the real
+events._lookup_worker. The other classes call the module functions directly
+(no inline copies) and pass against today's code.
 """
 
 import json
 import queue
 import subprocess
 from unittest.mock import MagicMock
+
+import pytest
 
 import bsod
 import events
@@ -152,135 +159,67 @@ class TestLookupViaWeb:
 
 
 class TestEventLookupWorker:
-    def test_processes_queue_item_windows_hit(self, mocker, tmp_path):
-        mocker.patch("events.EVENT_CACHE_FILE", str(tmp_path / "cache.json"))
-        events._event_cache = {}
-        events._lookup_in_flight = set()
+    """Drive the real events._lookup_worker for one queue item.
 
-        ps_output = json.dumps(
-            {"Provider": "SCM", "Id": 7036, "Description": "Service state changed.", "Level": "Info", "Keywords": ""}
-        )
-        _mock_run(mocker, stdout=ps_output)
+    Reviewed 2026-12-05 (weekly tech-debt audit, stale-tests): these tests used
+    to re-implement the worker loop inline -- a copy from before 1ce7d33 (AI
+    fallback via _resolve_event, single task_done in `finally`) that still had
+    the double task_done -- so they tested the copy, not the module. Now the
+    real loop runs and stops via SystemExit on the second get(), which the
+    worker's `except Exception` does not catch. The resolver chain itself is
+    covered in test_identify_integration.py (TestEventAiFallback)."""
 
-        # Put item and stop worker after one iteration
-        events._lookup_queue = queue.Queue()
-        events._lookup_queue.put((7036, "Service Control Manager"))
+    def _run_one(self, mocker, tmp_path, item, cache=None):
+        q = mocker.MagicMock()
+        q.get.side_effect = [item, SystemExit()]
+        mocker.patch.object(events, "_lookup_queue", q)
+        mocker.patch.object(events, "_event_cache", dict(cache or {}))
+        mocker.patch.object(events, "_lookup_in_flight", {item[0]})
+        mocker.patch.object(events, "EVENT_CACHE_FILE", str(tmp_path / "cache.json"))
+        with pytest.raises(SystemExit):
+            events._lookup_worker()
+        return q
 
-        # Run one iteration manually
-        original_get = events._lookup_queue.get
-
-        call_count = [0]
-
-        def one_shot_get(timeout=5):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return original_get(timeout=0)
-            raise queue.Empty()
-
-        mocker.patch.object(events._lookup_queue, "get", side_effect=one_shot_get)
-
-        # Let the worker run — it'll process one item then hit Empty and loop
-        # We break out by having get raise Empty on second call
-        def run_one_iteration():
-            got_item = False
-            try:
-                event_id, source = events._lookup_queue.get(timeout=1)
-                got_item = True
-                cache_key = str(event_id)
-                with events._event_cache_lock:
-                    if cache_key in events._event_cache:
-                        events._lookup_in_flight.discard(event_id)
-                        events._lookup_queue.task_done()
-                        return
-                result = events._lookup_via_windows_provider(event_id, source)
-                if not result:
-                    result = events._lookup_via_web(event_id, source)
-                if not result:
-                    result = {"source": "unknown", "title": f"Event ID {event_id}"}
-                with events._event_cache_lock:
-                    events._event_cache[cache_key] = result
-                events._save_event_cache()
-            except queue.Empty:
-                pass
-            finally:
-                try:
-                    if got_item:
-                        with events._event_cache_lock:
-                            events._lookup_in_flight.discard(event_id)
-                        events._lookup_queue.task_done()
-                except Exception:
-                    pass
-
-        # Reset queue and add item
-        events._lookup_queue = queue.Queue()
-        events._lookup_queue.put((7036, "Service Control Manager"))
-        run_one_iteration()
-
-        assert "7036" in events._event_cache
-        assert events._event_cache["7036"]["source"] == "windows_provider"
+    def test_windows_provider_hit_is_cached_and_saved(self, mocker, tmp_path):
+        hit = {"source": "windows_provider", "title": "Service state changed."}
+        mocker.patch.object(events, "_lookup_via_windows_provider", return_value=hit)
+        web = mocker.patch.object(events, "_lookup_via_web")
+        q = self._run_one(mocker, tmp_path, (7036, "Service Control Manager"))
+        assert events._event_cache["7036"] == hit
+        assert json.loads((tmp_path / "cache.json").read_text())["7036"] == hit
+        web.assert_not_called()
+        assert 7036 not in events._lookup_in_flight
+        assert q.task_done.call_count == 1
 
     def test_already_cached_skips_lookup(self, mocker, tmp_path):
-        mocker.patch("events.EVENT_CACHE_FILE", str(tmp_path / "cache.json"))
-        events._event_cache = {"7036": {"source": "cached", "title": "Already cached"}}
-        events._lookup_in_flight = {7036}
-        mock_ps = _mock_run(mocker, stdout="")
-
-        events._lookup_queue = queue.Queue()
-        events._lookup_queue.put((7036, "SCM"))
-
-        # Process one item
-        event_id, source = events._lookup_queue.get(timeout=1)
-        cache_key = str(event_id)
-        with events._event_cache_lock:
-            found = cache_key in events._event_cache
-        if found:
-            with events._event_cache_lock:
-                events._lookup_in_flight.discard(event_id)
-            events._lookup_queue.task_done()
-
-        mock_ps.assert_not_called()
+        provider = mocker.patch.object(events, "_lookup_via_windows_provider")
+        q = self._run_one(mocker, tmp_path, (7036, "SCM"), cache={"7036": {"source": "cached"}})
+        provider.assert_not_called()
         assert 7036 not in events._lookup_in_flight
+        assert q.task_done.call_count == 1
 
     def test_web_fallback_when_windows_fails(self, mocker, tmp_path):
-        mocker.patch("events.EVENT_CACHE_FILE", str(tmp_path / "cache.json"))
-        events._event_cache = {}
-        events._lookup_in_flight = set()
-
-        _mock_run(mocker, stdout="")  # Windows provider returns nothing
-        _mock_urlopen(
-            mocker, {"results": [{"title": "Event 100", "summary": "Web result", "url": "https://example.com"}]}
-        )
-
-        events._lookup_queue = queue.Queue()
-        events._lookup_queue.put((100, "TestSource"))
-
-        event_id, source = events._lookup_queue.get(timeout=1)
-        result = events._lookup_via_windows_provider(event_id, source)
-        if not result:
-            result = events._lookup_via_web(event_id, source)
-        events._event_cache[str(event_id)] = result
-        events._lookup_queue.task_done()
-
+        mocker.patch.object(events, "_lookup_via_windows_provider", return_value=None)
+        mocker.patch.object(events, "_lookup_via_web", return_value={"source": "microsoft_learn", "title": "Event 100"})
+        ai = mocker.patch.object(events.identify, "identify_via_ai")
+        self._run_one(mocker, tmp_path, (100, "TestSource"))
         assert events._event_cache["100"]["source"] == "microsoft_learn"
+        ai.assert_not_called()
 
     def test_placeholder_when_all_fail(self, mocker, tmp_path):
-        mocker.patch("events.EVENT_CACHE_FILE", str(tmp_path / "cache.json"))
-        events._event_cache = {}
-        _mock_run(mocker, stdout="")
-        mocker.patch("windesktopmgr.urllib.request.urlopen", side_effect=Exception("fail"))
-
-        result = events._lookup_via_windows_provider(99999, "Fake")
-        assert result is None
-        result = events._lookup_via_web(99999, "Fake")
-        assert result is None
-        # Worker would create placeholder
-        placeholder = {
-            "source": "unknown",
-            "title": "Event ID 99999",
-            "detail": "No description found.",
-        }
-        events._event_cache["99999"] = placeholder
+        mocker.patch.object(events, "_lookup_via_windows_provider", return_value=None)
+        mocker.patch.object(events, "_lookup_via_web", return_value=None)
+        mocker.patch.object(events.identify, "identify_via_ai", return_value=None)
+        self._run_one(mocker, tmp_path, (99999, "Fake"))
         assert events._event_cache["99999"]["source"] == "unknown"
+        assert events._event_cache["99999"]["title"] == "Event ID 99999"
+
+    def test_lookup_error_still_releases_the_item(self, mocker, tmp_path):
+        mocker.patch.object(events, "_resolve_event", side_effect=RuntimeError("boom"))
+        q = self._run_one(mocker, tmp_path, (4242, "X"))
+        assert "4242" not in events._event_cache
+        assert 4242 not in events._lookup_in_flight
+        assert q.task_done.call_count == 1
 
 
 class TestGetEventInfo:

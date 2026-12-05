@@ -10,6 +10,10 @@ wiring is broken (wrong key names, missing fields, JSON serialisation errors).
 
 Fixtures are captured by running: python tests/capture_fixtures.py
 If fixtures are missing, tests are skipped (not failed).
+
+Reviewed 2026-12-05 (weekly tech-debt audit, stale-tests): all 22 run (none
+skipped -- the captured fixtures are present) and pass through today's routes
+and get_*() functions, so the request -> parse -> JSON chain still matches.
 """
 
 import json

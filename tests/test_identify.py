@@ -3,6 +3,9 @@
 Covers the AI engine (identify_via_ai), the non-blocking subsystem (identify /
 _resolve_one / cache), the tolerant JSON extractor, and every graceful-fallback
 path. The Anthropic SDK + network are fully mocked — no real API calls.
+
+Reviewed 2026-12-05 (weekly tech-debt audit, stale-tests): ai_identify.py has
+not changed since these tests were written, so they still test what it does.
 """
 
 from __future__ import annotations
