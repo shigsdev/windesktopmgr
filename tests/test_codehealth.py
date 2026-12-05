@@ -381,6 +381,53 @@ class TestScanTechDebt:
         assert result["count"] == 1
 
 
+class TestTechDebtMatchesWeeklyAudit:
+    """2026-11-28: the card counted 58 markers while the weekly audit found 0
+    -- it matched the bare word anywhere, walked tests/, and read the
+    scanners' own docs and the generated backlog.html."""
+
+    def _scan(self, ch_tmp, monkeypatch):
+        monkeypatch.setattr(codehealth, "_REPO_ROOT", str(ch_tmp["tmp"]))
+        return codehealth.scan_tech_debt()
+
+    def test_marker_outside_a_comment_is_not_counted(self, ch_tmp, monkeypatch):
+        (ch_tmp["tmp"] / "sop.py").write_text('DONE, TODO = "ok", "[ ]"\nprint(TODO)\n')
+        (ch_tmp["tmp"] / "ui.js").write_text("rows.push(`<div>TODO / FIXME markers</div>`);\n")
+        assert self._scan(ch_tmp, monkeypatch)["count"] == 0
+
+    def test_block_comment_line_is_counted(self, ch_tmp, monkeypatch):
+        (ch_tmp["tmp"] / "a.js").write_text("/**\n * TODO: split this\n */\n")
+        assert self._scan(ch_tmp, monkeypatch)["count"] == 1
+
+    def test_top_level_tests_dir_is_skipped(self, ch_tmp, monkeypatch):
+        tests_dir = ch_tmp["tmp"] / "tests"
+        tests_dir.mkdir()
+        (tests_dir / "test_x.py").write_text("# TODO fixture\n" + "x = 1\n" * 5200)
+        result = self._scan(ch_tmp, monkeypatch)
+        assert result["count"] == 0
+        assert result["details"]["large_files"] == []
+
+    def test_nested_tests_dir_is_still_scanned(self, ch_tmp, monkeypatch):
+        nested = ch_tmp["tmp"] / "pkg" / "tests"
+        nested.mkdir(parents=True)
+        (nested / "helper.py").write_text("# TODO real\n")
+        assert self._scan(ch_tmp, monkeypatch)["count"] == 1
+
+    def test_files_about_the_markers_are_skipped(self, ch_tmp, monkeypatch):
+        (ch_tmp["tmp"] / "scripts").mkdir()
+        for rel in ("codehealth.py", "scripts/check_tech_debt.py", "architecture.html", "backlog.html"):
+            (ch_tmp["tmp"] / rel).write_text("# TODO about markers\n<!-- TODO -->\n")
+        (ch_tmp["tmp"] / "scripts" / "other.py").write_text("# TODO real\n")
+        result = self._scan(ch_tmp, monkeypatch)
+        assert result["count"] == 1
+        assert result["details"]["todos"][0]["file"].replace("\\", "/") == "scripts/other.py"
+
+    def test_skipped_file_still_gets_a_large_file_finding(self, ch_tmp, monkeypatch):
+        (ch_tmp["tmp"] / "architecture.html").write_text("<p>x</p>\n" * 5100)
+        large = self._scan(ch_tmp, monkeypatch)["details"]["large_files"]
+        assert [f["file"] for f in large] == ["architecture.html"]
+
+
 # ─── _worst_level ───────────────────────────────────────────────────
 
 

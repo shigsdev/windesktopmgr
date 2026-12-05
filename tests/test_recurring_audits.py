@@ -428,6 +428,16 @@ class TestTechDebt:
 
         assert ctd.LARGE_FILE_LINE_THRESHOLD == codehealth.LARGE_FILE_LINE_THRESHOLD
 
+    def test_todo_rules_match_utilities_tab(self):
+        """The Utilities card and the weekly email must count the same markers
+        (2026-11-28: the card showed 58 while the audit found 0)."""
+        import codehealth
+
+        assert ctd._TODO_RE.pattern == codehealth._TODO_PATTERN.pattern
+        assert ctd._TODO_SKIP == codehealth._TODO_SKIP
+        assert set(ctd._SOURCE_SUFFIXES) == set(codehealth._SCANNED_SUFFIXES)
+        assert set(ctd._MINIFIED_SUFFIXES) == set(codehealth._SKIPPED_SUFFIXES)
+
     def test_todo_hotspot_and_total(self, mocker):
         files = {
             "hot.py": "# TODO\n" * 6,

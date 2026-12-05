@@ -16,6 +16,11 @@ Each test calls the real data-gathering function and checks:
     4. No empty-when-shouldnt-be fields
 
 These tests are slow (~30s total) because they hit real WMI/PowerShell.
+
+Reviewed 2026-11-28 (weekly tech-debt audit, stale-tests): all 38 pass live
+against today's code. Calls now go to the module that owns each function
+since the #54 split (disk, thermals, timeline, network, credentials, bios)
+instead of windesktopmgr's re-exports; the rest still live in windesktopmgr.
 """
 
 import sys
@@ -26,9 +31,14 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Integration tests require Windows", allow_module_level=True)
 
+import bios
 import bsod
+import credentials
 import disk
+import network
 import processes
+import thermals
+import timeline
 import windesktopmgr as wdm
 
 pytestmark = pytest.mark.integration
@@ -58,18 +68,18 @@ class TestGetWindowsUpdateDriversIntegration:
 
 class TestGetDiskHealthIntegration:
     def test_returns_dict_with_keys(self):
-        result = wdm.get_disk_health()
+        result = disk.get_disk_health()
         assert isinstance(result, dict)
         assert "drives" in result
         assert "physical" in result
         assert "io" in result
 
     def test_has_at_least_one_drive(self):
-        result = wdm.get_disk_health()
+        result = disk.get_disk_health()
         assert len(result["drives"]) > 0
 
     def test_drive_has_letter_and_size(self):
-        result = wdm.get_disk_health()
+        result = disk.get_disk_health()
         for d in result["drives"]:
             assert "Letter" in d
             assert "TotalGB" in d
@@ -77,13 +87,13 @@ class TestGetDiskHealthIntegration:
 
 class TestGetNetworkDataIntegration:
     def test_returns_dict_with_keys(self):
-        result = wdm.get_network_data()
+        result = network.get_network_data()
         assert isinstance(result, dict)
         for key in ("established", "listening", "adapters", "top_processes"):
             assert key in result
 
     def test_has_connections(self):
-        result = wdm.get_network_data()
+        result = network.get_network_data()
         assert result["total_connections"] >= 0
         assert result["total_listening"] >= 0
 
@@ -116,14 +126,14 @@ class TestGetProcessListIntegration:
 
 class TestGetThermalsIntegration:
     def test_returns_dict_with_keys(self):
-        result = wdm.get_thermals()
+        result = thermals.get_thermals()
         assert isinstance(result, dict)
         assert "temps" in result
         assert "perf" in result
         assert "fans" in result
 
     def test_perf_has_cpu_and_mem(self):
-        result = wdm.get_thermals()
+        result = thermals.get_thermals()
         perf = result["perf"]
         assert "CPUPct" in perf
         assert "MemUsedMB" in perf
@@ -159,7 +169,7 @@ class TestGetBsodEventsIntegration:
 
 class TestGetCurrentBiosIntegration:
     def test_returns_dict_with_version(self):
-        result = wdm.get_current_bios()
+        result = bios.get_current_bios()
         assert isinstance(result, dict)
         assert "BIOSVersion" in result
         assert "Manufacturer" in result
@@ -180,11 +190,11 @@ class TestGetMemoryAnalysisIntegration:
 
 class TestGetSystemTimelineIntegration:
     def test_returns_list(self):
-        result = wdm.get_system_timeline()
+        result = timeline.get_system_timeline()
         assert isinstance(result, list)
 
     def test_events_have_required_fields(self):
-        result = wdm.get_system_timeline()
+        result = timeline.get_system_timeline()
         for event in result[:5]:
             for field in ("ts", "type", "category", "title", "severity", "icon"):
                 assert field in event
@@ -192,11 +202,11 @@ class TestGetSystemTimelineIntegration:
 
 class TestGetCredentialsNetworkHealthIntegration:
     def test_returns_dict(self):
-        result = wdm.get_credentials_network_health()
+        result = credentials.get_credentials_network_health()
         assert isinstance(result, dict)
 
     def test_has_expected_keys(self):
-        result = wdm.get_credentials_network_health()
+        result = credentials.get_credentials_network_health()
         # Should have at least some of the standard keys
         expected = {"creds", "events", "fw"}
         assert expected.issubset(set(result.keys())) or len(result) > 0

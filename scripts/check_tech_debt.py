@@ -68,8 +68,9 @@ _MINIFIED_SUFFIXES = (".min.js", ".min.css")
 # A marker counts only inside a comment (#, //, /*, <!--, or a " * " block
 # line): a variable named TODO is code, not a to-do note (sop_report.py, 2026-10-17).
 _TODO_RE = re.compile(r"(?:#|//|/\*|<!--|^[ \t]*\*)[^\n]*?\b(TODO|FIXME|XXX|HACK)\b", re.MULTILINE)
-# Files that talk ABOUT the markers (scanners and their docs), not debt.
-_TODO_SKIP = frozenset({"codehealth.py", "scripts/check_tech_debt.py", "architecture.html"})
+# Files that talk ABOUT the markers (scanners and their docs, the generated
+# backlog page), not debt. codehealth._TODO_SKIP must match (a test pins it).
+_TODO_SKIP = frozenset({"codehealth.py", "scripts/check_tech_debt.py", "architecture.html", "backlog.html"})
 
 
 def _app_source(rel: str) -> bool:
