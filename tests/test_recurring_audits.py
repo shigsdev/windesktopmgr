@@ -265,11 +265,48 @@ class TestRunAudit:
 
 class TestAdvisories:
     def test_command_audits_lock_without_installing(self, mocker):
-        mocker.patch.dict(cadv.IGNORED_VULNS, {"PYSEC-1": "reason"})
         cmd = cadv._pip_audit_cmd()
         assert cmd[cmd.index("-r") + 1] == "requirements.lock"
         assert "--no-deps" in cmd and "--disable-pip" in cmd
-        assert cmd[cmd.index("--ignore-vuln") + 1] == "PYSEC-1"
+        # Would hide a reviewed advisory even after its fix ships.
+        assert "--ignore-vuln" not in cmd
+
+    def _scan_one(self, mocker, vulns):
+        mocker.patch.dict(cadv.IGNORED_VULNS, {"CVE-1": "reason"}, clear=True)
+        report = {"dependencies": [{"name": "x", "version": "1", "vulns": vulns}]}
+        mocker.patch.object(cadv.subprocess, "run", return_value=_done(json.dumps(report), returncode=1))
+        return cadv.check_pip_advisories()
+
+    @pytest.mark.parametrize(
+        "vuln",
+        [{"id": "CVE-1", "fix_versions": []}, {"id": "GHSA-x", "aliases": ["CVE-1"], "fix_versions": []}],
+        ids=["by-id", "by-alias"],
+    )
+    def test_reviewed_advisory_without_a_fix_is_silent(self, mocker, vuln):
+        assert self._scan_one(mocker, [vuln]) == []
+
+    def test_reviewed_advisory_returns_once_a_fix_ships(self, mocker):
+        [finding] = self._scan_one(mocker, [{"id": "CVE-1", "fix_versions": ["2.0"]}])
+        assert "CVE-1" in finding.detail
+        assert "upgrade to >= 2.0" in finding.detail
+
+    def test_reviewed_advisory_does_not_hide_others(self, mocker):
+        [finding] = self._scan_one(mocker, [{"id": "CVE-1", "fix_versions": []}, {"id": "CVE-2"}])
+        assert "1 advisory(ies): CVE-2." in finding.detail
+
+    def test_every_ignored_advisory_has_a_reason(self):
+        assert all(reason.strip() for reason in cadv.IGNORED_VULNS.values())
+
+    def test_imagemath_is_not_used(self):
+        """The reason CVE-2026-137940 (Pillow ImageMath) is ignored. If this
+        fails, drop that entry from IGNORED_VULNS or don't use ImageMath."""
+        this_file = "tests/test_recurring_audits.py"
+        users = [
+            rel
+            for rel in ac.tracked_files((".py",))
+            if rel not in (this_file, "scripts/check_advisories.py") and "ImageMath" in (ac.read_text(rel) or "")
+        ]
+        assert users == []
 
     def test_one_finding_per_package_with_upgrade_target(self, mocker):
         report = {

@@ -25,16 +25,27 @@ from audit_common import PROJECT_ROOT, Finding, build_parser, run_audit
 
 LOCK_FILE = "requirements.lock"
 
-# Advisory IDs reviewed and judged not to apply, with the reason. Each one
-# is passed to pip-audit as --ignore-vuln. Keep this short and explained.
-IGNORED_VULNS: dict[str, str] = {}
+# Advisory IDs (CVE / GHSA / PYSEC) reviewed and judged not to apply, with the
+# reason. An entry silences the advisory only while no fixed version exists:
+# once one ships, the finding comes back and the answer is to upgrade. That is
+# why these are filtered here and not passed to pip-audit as --ignore-vuln,
+# which would hide them forever. Keep this short and explained.
+IGNORED_VULNS: dict[str, str] = {
+    "CVE-2026-137940": "Pillow <= 13.0.0: ImageMath integer divide/modulo crash on a crafted image. "
+    "We never use ImageMath (a test pins that) and only draw our own icons with Image/ImageDraw. "
+    "Reviewed 2026-12-29.",
+}
 
 
 def _pip_audit_cmd() -> list[str]:
-    cmd = [sys.executable, "-m", "pip_audit", "-r", LOCK_FILE, "--no-deps", "--disable-pip", "--format", "json"]
-    for vuln_id in sorted(IGNORED_VULNS):
-        cmd += ["--ignore-vuln", vuln_id]
-    return cmd
+    return [sys.executable, "-m", "pip_audit", "-r", LOCK_FILE, "--no-deps", "--disable-pip", "--format", "json"]
+
+
+def _is_ignored(vuln: dict) -> bool:
+    """Reviewed in IGNORED_VULNS (by ID or alias) and still without a fix."""
+    if vuln.get("fix_versions"):
+        return False
+    return not IGNORED_VULNS.keys().isdisjoint([vuln.get("id"), *(vuln.get("aliases") or [])])
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -63,7 +74,7 @@ def check_pip_advisories() -> list[Finding]:
 
     findings = []
     for dep in data.get("dependencies") or []:
-        vulns = dep.get("vulns") or []
+        vulns = [v for v in dep.get("vulns") or [] if not _is_ignored(v)]
         if not vulns:
             continue
         ids = [v.get("id") or "?" for v in vulns]
@@ -105,7 +116,8 @@ def main(argv: list[str] | None = None) -> int:
             "Raise the affected package's floor in requirements.txt to the fixed version.",
             "Regenerate the lock: `python scripts/lock_requirements.py`, then run the tests.",
             "If an advisory doesn't apply to how we use the package, add its ID to "
-            "IGNORED_VULNS in scripts/check_advisories.py with the reason.",
+            "IGNORED_VULNS in scripts/check_advisories.py with the reason. It is reported again "
+            "once a fixed version ships.",
         ],
         args=args,
     )
