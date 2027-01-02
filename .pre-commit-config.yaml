@@ -1,3 +1,8 @@
+# Plain `pre-commit install` sets up both hooks (by default it skips pre-push).
+# Needed once per clone: git never copies hooks. CI repeats the lint + unit
+# test part on every PR (.github/workflows/pr-tests.yml).
+default_install_hook_types: [pre-commit, pre-push]
+
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.7

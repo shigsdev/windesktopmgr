@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from dataclasses import dataclass
 
 # Make sure the project root is on sys.path so `import windesktopmgr` works
@@ -22,6 +23,16 @@ from dataclasses import dataclass
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+
+# Give this project its own pytest temp root. The shared default
+# (%TEMP%/pytest-of-<user>) holds a broken `pytest-current` link on the dev
+# machine that a normal process can't read or delete; pytest then dies at
+# teardown with WinError 5 and exits 1 even when every test passed, which
+# fails the pre-commit and pre-push hooks. An explicit setting still wins.
+if "PYTEST_DEBUG_TEMPROOT" not in os.environ:
+    _temproot = os.path.join(tempfile.gettempdir(), "windesktopmgr-pytest")
+    os.makedirs(_temproot, exist_ok=True)
+    os.environ["PYTEST_DEBUG_TEMPROOT"] = _temproot
 
 import pytest
 
@@ -73,6 +84,15 @@ def _isolate_homenet_inventory_file(tmp_path_factory):
         yield str(test_inv)
     finally:
         homenet.HOMENET_INVENTORY_FILE = real
+
+
+@pytest.fixture(autouse=True)
+def _only_this_process(request, mocker):
+    """Unit tests that reach the real psutil see this process alone. Walking
+    every process took minutes per test on 2027-01-01, when Windows needed
+    ~0.3s per lookup. Integration tests still see the whole machine."""
+    if not request.node.get_closest_marker("integration"):
+        mocker.patch("psutil.pids", return_value=[os.getpid()])
 
 
 @pytest.fixture(autouse=True)

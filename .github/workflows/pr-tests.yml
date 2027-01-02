@@ -1,0 +1,63 @@
+# Lint + unit tests on every pull request.
+#
+# The pre-commit hooks run the same checks, but git never copies hooks to a
+# clone: PRs #243-#245 were committed from a checkout without them and nothing
+# noticed (2026-12-29). This is the copy of the gate that can't be missing.
+#
+# No `paths:` filter on purpose: a check that is skipped for some PRs can't be
+# made a required check later. Integration and Playwright tests need the real
+# machine / live tray, so they stay in the pre-push hook and `dev.py verify`.
+name: PR tests
+
+on:
+  pull_request: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # Same ruff release pre-commit pins, so CI and the hook agree.
+      - name: Install ruff
+        run: |
+          rev=$(grep -A1 'astral-sh/ruff-pre-commit' .pre-commit-config.yaml | sed -n 's/.*rev: v//p')
+          python -m pip install "ruff==${rev}"
+
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
+      - run: python scripts/lint_setinterval.py
+      - run: python scripts/check_repo_secrets.py --all
+
+  tests:
+    # Windows: the suite imports wmi / pywin32.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.lock -r requirements-dev.txt
+
+      # Same command as the pre-commit hook; pyproject adds the 80% coverage floor.
+      - name: Run unit tests
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -m pytest tests/ -n auto --dist worksteal --no-header
