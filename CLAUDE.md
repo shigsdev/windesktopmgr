@@ -21,7 +21,8 @@ No step may be skipped. No exceptions.
                                 commit body. (Plugin: code-simplifier@claude-plugins-
                                 official, installed 2026-05-28.)
 4. Update architecture.html  →  REQUIRED if any of the triggers below apply
-5. git commit + push branch  →  open PR, merge to main (pre-commit + pre-push hooks)
+5. git commit + push branch  →  open PR, merge to main (pre-commit + pre-push hooks,
+                                then the `PR tests` check on GitHub must be green)
 6. deploy + verify           →  `python dev.py deploy` FROM THE PRIMARY REPO: pulls
                                 main (ff-only), restarts the tray, runs verify against
                                 the DEPLOYED code. Refuses from a worktree, off main,
@@ -254,8 +255,16 @@ ruff check --fix .
 Pre-commit runs ruff + pytest automatically on every `git commit`.
 If either fails, the commit is blocked until the issue is fixed.
 
+Git never copies hooks, so this is needed once per **clone** (worktrees share
+their clone's hooks). Without it commits go through unchecked and silently:
+check with `ls "$(git rev-parse --git-common-dir)/hooks"` before reporting
+"pre-commit hooks passed".
+
+GitHub repeats the lint + unit-test part on every PR (`PR tests`,
+`.github/workflows/pr-tests.yml`). Both jobs must be green before merging.
+
 ```bash
-# Install hooks (one-time setup)
+# Install hooks (one-time setup per clone; installs pre-commit AND pre-push)
 pre-commit install
 
 # Run manually on all files

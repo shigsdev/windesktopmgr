@@ -862,7 +862,11 @@ class TestWorkflowExitCodes:
     found something, because findings exit 1. The email (sent on every run)
     is the signal; a scheduled run fails only when a check crashes (exit 2)."""
 
-    WORKFLOWS = sorted((Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*.yml"))
+    WORKFLOWS = sorted(
+        path
+        for path in (Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*.yml")
+        if path.name != "pr-tests.yml"  # the PR gate, not an audit: see TestPrGate
+    )
 
     def test_every_audit_workflow_found(self):
         assert len(self.WORKFLOWS) == 5
@@ -873,3 +877,39 @@ class TestWorkflowExitCodes:
         scheduled_branch = line.split("||", 1)[1]
         assert "--report-only" in scheduled_branch
         assert "--no-email" not in scheduled_branch
+
+
+class TestPrGate:
+    """2026-12-29: PRs #243-#245 were committed from a clone without git hooks
+    and nothing noticed, because GitHub ran no tests on pull requests."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+    WORKFLOW = (ROOT / ".github" / "workflows" / "pr-tests.yml").read_text(encoding="utf-8")
+    HOOKS = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+
+    def test_runs_on_every_pull_request(self):
+        # A `paths:` filter would let some PRs through untested.
+        keys = [ln.strip() for ln in self.WORKFLOW.splitlines() if not ln.lstrip().startswith("#")]
+        assert "pull_request: {}" in keys
+        assert not [k for k in keys if k.startswith(("paths", "continue-on-error"))]
+
+    def test_runs_the_same_pytest_command_as_the_hook(self):
+        command = "python -m pytest tests/ -n auto --dist worksteal"
+        assert command in self.WORKFLOW
+        assert command in self.HOOKS
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "ruff check .",
+            "ruff format --check .",
+            "scripts/lint_setinterval.py",
+            "scripts/check_repo_secrets.py --all",
+        ],
+    )
+    def test_runs_the_lint_and_secret_checks(self, command):
+        assert f"- run: python -m {command}" in self.WORKFLOW or f"- run: python {command}" in self.WORKFLOW
+
+    def test_plain_install_sets_up_both_hooks(self):
+        """`pre-commit install` alone skips pre-push without this."""
+        assert "default_install_hook_types: [pre-commit, pre-push]" in self.HOOKS
